@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KAYAKS フィジカル KPI</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.0/chart.umd.min.js"></script>
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+import { getDatabase, ref, set, onValue } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyChwE90p7-3YhLgh33YIh9mAQuUFeDgNf4",
+  authDomain: "kayaks-kpi.firebaseapp.com",
+  databaseURL: "https://kayaks-kpi-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "kayaks-kpi",
+  storageBucket: "kayaks-kpi.firebasestorage.app",
+  messagingSenderId: "601456124199",
+  appId: "1:601456124199:web:fe1f3072a968c00a674902"
+};
+
+const app = initializeApp(firebaseConfig);
+const db  = getDatabase(app);
+
+// ─── 初期データ ───────────────────────────────────────────
+const SEED = {members:[
+  {id:'shonya',name:'しょうや',
+   metrics:[{id:'bench',label:'ベンチプレス',unit:'kg'},{id:'squat',label:'スクワット',unit:'kg'},{id:'dl',label:'デッドリフト',unit:'kg'},{id:'pullup',label:'懸垂',unit:'rep'},{id:'ohp',label:'OHP/ミリプレ',unit:'kg'}],
+   goals:{'2026-04':{bench:82.5,squat:135,dl:125,pullup:10,ohp:52.5},'2026-05':{bench:85,squat:140,dl:130,pullup:12,ohp:55},'2026-06':{bench:90,squat:145,dl:135,pullup:12,ohp:60},'2026-07':{bench:95,squat:145,dl:140,pullup:15,ohp:60},'2026-08':{bench:95,squat:145,dl:140,pullup:15,ohp:60}},
+   actuals:{'2026-03':{bench:90.0,squat:143.75,pullup:10,ohp:57.5}},photos:{}},
+  {id:'takehiro',name:'たけひろ',
+   metrics:[{id:'weight',label:'体重',unit:'kg'},{id:'bench',label:'ベンチプレス',unit:'kg'},{id:'squat',label:'スクワット',unit:'kg'},{id:'dl',label:'デッドリフト',unit:'kg'},{id:'ohp',label:'OHP',unit:'kg'},{id:'pullup',label:'懸垂',unit:'rep'}],
+   goals:{'2026-04':{weight:74,bench:97.5,squat:128,dl:140,ohp:52.5,pullup:18},'2026-05':{weight:75,bench:100,squat:135,dl:142.5,ohp:55,pullup:19},'2026-06':{weight:76,bench:100,squat:145,dl:145,ohp:57.5,pullup:19},'2026-07':{weight:76.5,bench:102.5,squat:147.5,dl:147.5,ohp:57.5,pullup:22},'2026-08':{weight:77,bench:105,squat:150,dl:150,ohp:60,pullup:23}},
+   actuals:{'2026-03':{bench:94.88,ohp:58.5,pullup:10}},photos:{}},
+  {id:'rento',name:'れんと',
+   metrics:[{id:'weight',label:'体重',unit:'kg'},{id:'bench',label:'ベンチプレス',unit:'kg'},{id:'squat',label:'スクワット',unit:'kg'},{id:'dl',label:'デッドリフト',unit:'kg'},{id:'ohp',label:'OHP',unit:'kg'},{id:'pullup',label:'懸垂',unit:'rep'}],
+   goals:{'2026-03':{weight:73,bench:100,squat:125,dl:120,ohp:52.5,pullup:7},'2026-04':{weight:73,bench:100,squat:130,dl:130,ohp:52.5,pullup:8},'2026-05':{weight:74,bench:102.5,squat:135,dl:140,ohp:55,pullup:8},'2026-06':{weight:74,bench:105,squat:140,dl:150,ohp:55,pullup:9},'2026-07':{weight:75,bench:107.5,squat:145,dl:150,ohp:57.5,pullup:9},'2026-08':{weight:75,bench:110,squat:150,dl:150,ohp:60,pullup:10}},
+   actuals:{'2026-03':{bench:95.63,squat:129.0,ohp:54.63,pullup:8}},photos:{}},
+  {id:'ibuki',name:'いぶき',
+   metrics:[{id:'weight',label:'体重',unit:'kg'},{id:'bench',label:'ベンチプレス',unit:'kg'},{id:'squat',label:'スクワット',unit:'kg'},{id:'dl',label:'デッドリフト',unit:'kg'},{id:'pullup',label:'懸垂',unit:'rep'},{id:'ohp',label:'ミリタリープレス',unit:'kg'}],
+   goals:{'2026-03':{weight:74,bench:85,squat:100,dl:135,pullup:7,ohp:52.5},'2026-04':{weight:75.5,bench:87.5,squat:110,dl:137.5,pullup:8,ohp:55},'2026-05':{weight:76,bench:90,squat:120,dl:140,pullup:9,ohp:57.5},'2026-06':{weight:77.5,bench:92.5,squat:130,dl:140,pullup:10,ohp:60},'2026-07':{weight:80,bench:95,squat:140,dl:150,pullup:10,ohp:62.5},'2026-08':{weight:80,bench:100,squat:150,dl:150,pullup:10,ohp:65}},
+   actuals:{'2026-03':{bench:90.0}},photos:{}}
+]};
+
+const MONTHS = ['2026-03','2026-04','2026-05','2026-06','2026-07','2026-08'];
+const ML = m => m.replace('2026-','') + '月';
+const uid = () => Math.random().toString(36).slice(2,9);
+
+let S = {mi:0, month:'2026-03', view:'kpi', cm:null, data:null, saving:false};
+let gChart = null, photoTgt = null;
+let saveTimer = null;
+
+// ─── Firebase 同期 ─────────────────────────────────────────
+const dbRef = ref(db, 'kayaks');
+
+// 初回ロード：DBにデータがなければSEEDを書き込む
+onValue(dbRef, snap => {
+  const val = snap.val();
+  if (!val) {
+    set(dbRef, SEED);
+    S.data = JSON.parse(JSON.stringify(SEED));
+  } else {
+    // 保存中の上書き防止
+    if (!S.saving) {
+      S.data = val;
+      if (!S.data.members) S.data.members = [];
+    }
+  }
+  if (!S.cm && S.data.members[S.mi]) {
+    S.cm = S.data.members[S.mi].metrics?.[0]?.id || null;
+  }
+  render();
+}, { onlyOnce: false });
+
+function saveDB() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    S.saving = true;
+    set(dbRef, S.data).then(() => {
+      S.saving = false;
+      showSaved();
+    });
+  }, 600);
+}
+
+function showSaved() {
+  const el = document.getElementById('saved');
+  if (!el) return;
+  el.style.opacity = '1';
+  setTimeout(() => el.style.opacity = '0', 1500);
+}
+
+// ─── ヘルパー ──────────────────────────────────────────────
+function mem() { return S.data.members[S.mi]; }
+function gGoal(m,mo,id){ return m.goals?.[mo]?.[id] ?? null; }
+function gAct(m,mo,id){ return m.actuals?.[mo]?.[id] ?? null; }
+
+function chips(m, mo) {
+  let ok=0, ng=0, no=0;
+  for (const mt of m.metrics) {
+    const g=gGoal(m,mo,mt.id), a=gAct(m,mo,mt.id);
+    if (g==null) continue;
+    if (a==null) { no++; continue; }
+    a >= g ? ok++ : ng++;
+  }
+  const tot = ok + ng;
+  return `<div class="chip ok"><b>${ok}</b> 達成</div>
+    <div class="chip ng"><b>${ng}</b> 未達</div>
+    <div class="chip nn"><b>${no}</b> 記録なし</div>
+    ${tot>0?`<div class="chip rt"><b>${Math.round(ok/tot*100)}%</b> 達成率</div>`:''}`;
+}
+
+function bdg(g,a){
+  if(g==null||a==null) return '<span class="bno">―</span>';
+  return a>=g ? '<span class="bk bok">✓ 達成</span>' : '<span class="bk bng">△ 未達</span>';
+}
+
+// ─── レンダリング ──────────────────────────────────────────
+function render() {
+  if (!S.data) return;
+  const ms = S.data.members;
+  document.getElementById('mt').innerHTML = ms.map((m,i) =>
+    `<button class="mtab${i===S.mi?' on':''}" onclick="setM(${i})">${m.name}</button>`
+  ).join('');
+  document.getElementById('mr').innerHTML = MONTHS.map(m =>
+    `<button class="mb${m===S.month?' on':''}" onclick="setMo('${m}')">${ML(m)}</button>`
+  ).join('');
+  renderMain();
+}
+
+function renderMain() {
+  if (!S.data.members.length) {
+    document.getElementById('main').innerHTML = '<div class="empty">メンバーがいません。「＋ メンバー追加」から追加してください。</div>';
+    return;
+  }
+  if (S.view==='kpi')      renderKPI();
+  else if (S.view==='graph') renderGraph();
+  else                       renderSettings();
+}
+
+function renderKPI() {
+  const m=mem(), mo=S.month, ph=(m.photos?.[mo]||[]);
+  let h = `<div class="sc" id="chips">${chips(m,mo)}</div>`;
+  h += `<div class="card"><table><thead><tr><th>種目</th><th>目標</th><th>実績（1RM）</th><th>判定</th></tr></thead><tbody>`;
+  for (const mt of m.metrics) {
+    const g=gGoal(m,mo,mt.id), a=gAct(m,mo,mt.id);
+    h += `<tr>
+      <td>${mt.label}<span class="u">${mt.unit}</span></td>
+      <td><input type="number" step="0.1" value="${g??''}" placeholder="目標" class="gi" oninput="setGoal('${mt.id}',this.value)"></td>
+      <td><input type="number" step="0.01" value="${a??''}" placeholder="実績" oninput="setAct('${mt.id}',this.value)"></td>
+      <td id="bd_${mt.id}">${bdg(g,a)}</td>
+    </tr>`;
+  }
+  h += `</tbody></table></div>`;
+  h += `<div class="ps"><div class="pl">写真・記録（${ML(mo)}）</div><div class="pr">`;
+  ph.forEach((p,i) => h += `<div class="pt"><img src="${p}"><div class="po"><button class="dx" onclick="delPh(${i})">削除</button></div></div>`);
+  if (ph.length < 6) h += `<div class="pa" onclick="addPh()"><span style="font-size:20px">+</span><span>追加</span></div>`;
+  h += `</div></div>`;
+  document.getElementById('main').innerHTML = h;
+}
+
+function setGoal(id, val) {
+  const m=mem(), mo=S.month;
+  if (!m.goals) m.goals = {};
+  if (!m.goals[mo]) m.goals[mo] = {};
+  const v = val==='' ? null : parseFloat(val);
+  m.goals[mo][id] = isNaN(v) ? null : v;
+  saveDB(); upBdg(id); upChips();
+}
+function setAct(id, val) {
+  const m=mem(), mo=S.month;
+  if (!m.actuals) m.actuals = {};
+  if (!m.actuals[mo]) m.actuals[mo] = {};
+  const v = val==='' ? null : parseFloat(val);
+  m.actuals[mo][id] = isNaN(v) ? null : v;
+  saveDB(); upBdg(id); upChips();
+}
+function upBdg(id) {
+  const el=document.getElementById('bd_'+id);
+  if (el) el.innerHTML = bdg(gGoal(mem(),S.month,id), gAct(mem(),S.month,id));
+}
+function upChips() {
+  const el=document.getElementById('chips');
+  if (el) el.innerHTML = chips(mem(), S.month);
+}
+
+function addPh() { photoTgt={mi:S.mi,mo:S.month}; document.getElementById('fileIn').click(); }
+function delPh(i) {
+  if (!confirm('削除しますか？')) return;
+  const m=mem(); m.photos[S.month]=(m.photos[S.month]||[]).filter((_,j)=>j!==i);
+  saveDB(); renderKPI();
+}
+document.getElementById('fileIn').addEventListener('change', function(e){
+  const f=e.target.files[0]; if(!f||!photoTgt) return;
+  const r=new FileReader();
+  r.onload = ev => {
+    const{mi,mo}=photoTgt; const m=S.data.members[mi];
+    if(!m.photos) m.photos={};
+    if(!m.photos[mo]) m.photos[mo]=[];
+    m.photos[mo].push(ev.target.result);
+    saveDB(); renderKPI();
+  };
+  r.readAsDataURL(f); e.target.value='';
+});
+
+function renderGraph() {
+  const m=mem(), cm=S.cm||m.metrics[0]?.id;
+  document.getElementById('main').innerHTML = `<div class="gc">
+    <div class="pp">${m.metrics.map(mt=>`<button class="pil${cm===mt.id?' on':''}" onclick="setPill('${mt.id}')">${mt.label}</button>`).join('')}</div>
+    <div class="gtt" id="gtt"></div>
+    <canvas id="cv" height="220"></canvas>
+  </div>`;
+  if (cm) drawChart(cm);
+}
+function setPill(k) { S.cm=k; renderGraph(); }
+function drawChart(cm) {
+  const m=mem(), mt=m.metrics.find(x=>x.id===cm);
+  const el=document.getElementById('gtt'); if(el) el.textContent=`${mt?.label||''} の推移（${mt?.unit||''}）`;
+  const cv=document.getElementById('cv'); if(!cv) return;
+  if (gChart) { gChart.destroy(); gChart=null; }
+  const dark=window.matchMedia('(prefers-color-scheme:dark)').matches;
+  const gc=dark?'rgba(255,255,255,0.08)':'rgba(0,0,0,0.07)';
+  const tc=dark?'rgba(255,255,255,0.45)':'rgba(0,0,0,0.45)';
+  gChart = new Chart(cv, {type:'line', data:{
+    labels: MONTHS.map(ML),
+    datasets: [
+      {label:'目標', data:MONTHS.map(mo=>gGoal(m,mo,cm)), borderColor:'rgba(59,130,246,0.7)', backgroundColor:'rgba(59,130,246,0.07)', borderWidth:2, borderDash:[5,3], pointRadius:4, pointBackgroundColor:'rgba(59,130,246,0.8)', spanGaps:false, tension:0.3},
+      {label:'実績', data:MONTHS.map(mo=>gAct(m,mo,cm)),  borderColor:'rgba(16,185,129,0.8)',  backgroundColor:'rgba(16,185,129,0.07)',  borderWidth:2, pointRadius:5,  pointBackgroundColor:'rgba(16,185,129,0.9)',  spanGaps:false, tension:0.3}
+    ]
+  }, options:{responsive:true,
+    plugins:{legend:{labels:{color:tc, font:{size:12}, boxWidth:18, padding:14}}},
+    scales:{
+      x:{grid:{color:gc}, ticks:{color:tc,font:{size:12}}, border:{display:false}},
+      y:{grid:{color:gc}, ticks:{color:tc,font:{size:12}}, border:{display:false}}
+    }
+  }});
+}
+
+function renderSettings() {
+  const m=mem();
+  let h = `<div class="scard">
+    <div class="stt">メンバー情報</div>
+    <div class="row2"><label>名前</label><input type="text" value="${m.name}" style="width:160px" oninput="upName(this.value)"></div>
+  </div>
+  <div class="scard">
+    <div class="stt">種目リスト</div><div id="mlist">`;
+  m.metrics.forEach((mt,i) => {
+    h += `<div class="mitem">
+      <input type="text" value="${mt.label}" placeholder="種目名" style="flex:1;min-width:0" oninput="upLabel(${i},this.value)">
+      <input type="text" value="${mt.unit}" placeholder="単位" style="width:60px" oninput="upUnit(${i},this.value)">
+      <button class="btn d" onclick="delMetric(${i})">✕</button>
+    </div>`;
+  });
+  h += `</div><button class="btn" style="margin-top:10px" onclick="addMetric()">＋ 種目を追加</button></div>
+  <div class="scard"><div class="stt">危険ゾーン</div>
+    <button class="btn d" onclick="delMember()">このメンバーを削除</button>
+  </div>`;
+  document.getElementById('main').innerHTML = h;
+}
+
+function upName(v)      { mem().name=v; saveDB(); document.querySelectorAll('.mtab')[S.mi].textContent=v; }
+function upLabel(i,v)   { mem().metrics[i].label=v; saveDB(); }
+function upUnit(i,v)    { mem().metrics[i].unit=v; saveDB(); }
+function delMetric(i)   { if(!confirm('この種目を削除しますか？')) return; mem().metrics.splice(i,1); saveDB(); renderSettings(); }
+function addMetric()    { mem().metrics.push({id:uid(),label:'',unit:'kg'}); saveDB(); renderSettings(); setTimeout(()=>{ const items=document.querySelectorAll('.mitem'); if(items.length) items[items.length-1].querySelector('input').focus(); },50); }
+function delMember()    { if(!confirm(`${mem().name} を削除しますか？この操作は元に戻せません。`)) return; S.data.members.splice(S.mi,1); S.mi=Math.max(0,S.mi-1); saveDB(); render(); }
+
+// グローバル公開
+window.setM = i => { S.mi=i; S.cm=S.data.members[i]?.metrics[0]?.id||null; render(); };
+window.setMo = m => { S.month=m; render(); };
+window.sv = v => {
+  S.view=v;
+  ['vk','vg2','vs'].forEach(id=>document.getElementById(id).className='vb');
+  document.getElementById(v==='kpi'?'vk':v==='graph'?'vg2':'vs').className='vb on';
+  renderMain();
+};
+window.setGoal=setGoal; window.setAct=setAct;
+window.addPh=addPh; window.delPh=delPh;
+window.setPill=setPill;
+window.upName=upName; window.upLabel=upLabel; window.upUnit=upUnit;
+window.delMetric=delMetric; window.addMetric=addMetric; window.delMember=delMember;
+window.toggleAdd = () => {
+  const f=document.getElementById('aform');
+  const show=f.style.display==='none';
+  f.style.display=show?'block':'none';
+  if(show) document.getElementById('newName').focus();
+};
+window.confirmAdd = () => {
+  const name=document.getElementById('newName').value.trim(); if(!name) return;
+  S.data.members.push({id:uid(),name,
+    metrics:[{id:uid(),label:'ベンチプレス',unit:'kg'},{id:uid(),label:'スクワット',unit:'kg'},{id:uid(),label:'デッドリフト',unit:'kg'},{id:uid(),label:'懸垂',unit:'rep'},{id:uid(),label:'OHP',unit:'kg'}],
+    goals:{},actuals:{},photos:{}});
+  S.mi=S.data.members.length-1; S.cm=S.data.members[S.mi].metrics[0].id;
+  saveDB(); document.getElementById('newName').value=''; document.getElementById('aform').style.display='none'; render();
+};
+window.cancelAdd = () => { document.getElementById('aform').style.display='none'; document.getElementById('newName').value=''; };
+</script>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{--bg:#fff;--bg2:#f5f5f4;--bg3:#f0eeeb;--text:#1a1a1a;--text2:#555;--text3:#999;--bd:#e0ddd8;--bd2:#c8c5bf;--acc:#1d4ed8;--ok-bg:#f0fdf4;--ok-fg:#15803d;--ng-bg:#fef2f2;--ng-fg:#b91c1c;--info-bg:#eff6ff;--info-fg:#1d4ed8}
+@media(prefers-color-scheme:dark){:root{--bg:#1c1c1b;--bg2:#252524;--bg3:#2e2e2c;--text:#e8e5de;--text2:#a0998f;--text3:#665f55;--bd:#3a3835;--bd2:#4a4845;--acc:#93b4f8;--ok-bg:#0f2a1a;--ok-fg:#6ee7a0;--ng-bg:#2a0f0f;--ng-fg:#fca5a5;--info-bg:#1e2a45;--info-fg:#93b4f8}}
+body{font-family:-apple-system,BlinkMacSystemFont,'Hiragino Sans','Noto Sans JP',sans-serif;background:var(--bg3);color:var(--text);font-size:14px;min-height:100vh}
+.wrap{max-width:900px;margin:0 auto;padding:24px 16px 60px}
+header{display:flex;align-items:center;justify-content:space-between;margin-bottom:22px;flex-wrap:wrap;gap:8px}
+h1{font-size:20px;font-weight:700;letter-spacing:-.3px}
+.sub{font-size:12px;color:var(--text2);margin-top:3px}
+#saved{font-size:12px;color:var(--ok-fg);transition:opacity .5s;opacity:0}
+.tb{display:flex;align-items:center;gap:6px;margin-bottom:12px;flex-wrap:wrap}
+.mt{display:flex;gap:4px;flex-wrap:wrap;flex:1}
+.mtab{padding:5px 15px;border:1px solid var(--bd2);border-radius:8px;background:none;color:var(--text2);font-size:13px;cursor:pointer;font-family:inherit;transition:all .15s}
+.mtab:hover{background:var(--bg2);color:var(--text)}
+.mtab.on{background:var(--acc);border-color:transparent;color:#fff;font-weight:500}
+.addb{padding:5px 12px;border:1px solid var(--bd2);border-radius:8px;background:none;color:var(--text2);font-size:12px;cursor:pointer;font-family:inherit;transition:all .15s;white-space:nowrap}
+.addb:hover{background:var(--bg2);color:var(--text)}
+.vg{display:flex;gap:4px}
+.vb{padding:5px 12px;border:1px solid var(--bd);border-radius:8px;background:none;color:var(--text2);font-size:12px;cursor:pointer;font-family:inherit;transition:all .15s}
+.vb.on{background:var(--bg2);color:var(--text);border-color:var(--bd2);font-weight:500}
+.mr{display:flex;gap:4px;margin-bottom:14px;flex-wrap:wrap}
+.mb{padding:4px 12px;border:1px solid var(--bd);border-radius:20px;background:none;color:var(--text2);font-size:12px;cursor:pointer;font-family:inherit;transition:all .15s}
+.mb:hover{background:var(--bg2)}
+.mb.on{background:var(--text);color:var(--bg);border-color:transparent;font-weight:500}
+.aform-wrap{margin-bottom:12px}
+.aform{display:flex;align-items:center;gap:8px;padding:12px;background:var(--bg2);border:1px solid var(--bd2);border-radius:10px}
+.aform input{flex:1;max-width:200px}
+.sc{display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap}
+.chip{display:inline-flex;align-items:center;gap:5px;background:var(--bg2);border:1px solid var(--bd);border-radius:20px;padding:4px 13px;font-size:13px}
+.chip b{font-size:17px;font-weight:600}
+.ok b{color:var(--ok-fg)}.ng b{color:var(--ng-fg)}.nn b{color:var(--text3)}.rt b{color:var(--acc)}
+.card{background:var(--bg);border:1px solid var(--bd);border-radius:12px;overflow:hidden;margin-bottom:14px}
+table{width:100%;border-collapse:collapse}
+th{padding:9px 12px;font-size:12px;font-weight:500;color:var(--text2);text-align:center;border-bottom:1px solid var(--bd);background:var(--bg2)}
+th:first-child{text-align:left}
+td{padding:8px 12px;border-bottom:1px solid var(--bd);font-size:13px;text-align:center;color:var(--text)}
+td:first-child{text-align:left;font-weight:500}
+tr:last-child td{border-bottom:none}
+tr:hover td{background:var(--bg2)}
+.u{font-size:11px;color:var(--text3);margin-left:2px;font-weight:400}
+input[type=number]{width:84px;text-align:center;font-size:14px;font-weight:500;padding:5px 6px;border:1px solid var(--bd2);border-radius:6px;background:var(--bg2);color:var(--text);font-family:inherit;outline:none}
+input[type=number]:focus{border-color:var(--acc)}
+.gi{color:var(--info-fg)!important}
+.bk{display:inline-flex;align-items:center;padding:3px 9px;border-radius:6px;font-size:12px;font-weight:500}
+.bok{background:var(--ok-bg);color:var(--ok-fg)}.bng{background:var(--ng-bg);color:var(--ng-fg)}.bno{color:var(--text3)}
+.ps{background:var(--bg);border:1px solid var(--bd);border-radius:12px;padding:14px;margin-bottom:14px}
+.pl{font-size:12px;font-weight:500;color:var(--text2);margin-bottom:8px}
+.pr{display:flex;gap:8px;flex-wrap:wrap}
+.pa{width:84px;height:84px;border:1px dashed var(--bd2);border-radius:8px;display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;color:var(--text3);font-size:11px;gap:4px;background:var(--bg2);transition:all .15s}
+.pa:hover{border-color:var(--acc);color:var(--acc)}
+.pt{position:relative;width:84px;height:84px;border-radius:8px;overflow:hidden;border:1px solid var(--bd);flex-shrink:0}
+.pt img{width:100%;height:100%;object-fit:cover;display:block}
+.po{position:absolute;inset:0;background:rgba(0,0,0,0.5);display:none;align-items:center;justify-content:center}
+.pt:hover .po{display:flex}
+.dx{background:var(--ng-bg);color:var(--ng-fg);border:none;border-radius:4px;font-size:11px;padding:3px 8px;cursor:pointer;font-weight:500}
+.gc{background:var(--bg);border:1px solid var(--bd);border-radius:12px;padding:16px;margin-bottom:14px}
+.pp{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+.pil{padding:4px 12px;border:1px solid var(--bd);border-radius:20px;background:none;font-size:12px;cursor:pointer;color:var(--text2);font-family:inherit;transition:all .15s}
+.pil:hover{background:var(--bg2)}
+.pil.on{background:var(--info-bg);border-color:transparent;color:var(--info-fg);font-weight:500}
+.gtt{font-size:13px;font-weight:500;margin-bottom:12px}
+.scard{background:var(--bg);border:1px solid var(--bd);border-radius:12px;padding:16px;margin-bottom:14px}
+.stt{font-size:14px;font-weight:600;padding-bottom:8px;border-bottom:1px solid var(--bd);margin-bottom:14px}
+.row2{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+.row2 label{font-size:13px;color:var(--text2);min-width:50px}
+input[type=text]{font-size:13px;padding:5px 10px;border:1px solid var(--bd2);border-radius:6px;background:var(--bg2);color:var(--text);font-family:inherit;outline:none}
+input[type=text]:focus{border-color:var(--acc)}
+.mitem{display:flex;align-items:center;gap:6px;padding:7px 0;border-bottom:1px solid var(--bd)}
+.mitem:last-child{border-bottom:none}
+.btn{padding:5px 13px;border:1px solid var(--bd2);border-radius:6px;background:none;font-size:12px;cursor:pointer;color:var(--text);font-family:inherit;transition:all .15s}
+.btn:hover{background:var(--bg2)}
+.btn.d{color:var(--ng-fg);border-color:var(--ng-fg)}
+.btn.d:hover{background:var(--ng-bg)}
+.btn.p{background:var(--acc);color:#fff;border-color:transparent}
+.btn.p:hover{opacity:.85}
+.empty{text-align:center;padding:48px;color:var(--text2);font-size:13px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>KAYAKS フィジカル KPI</h1>
+      <p class="sub">2026年 フィジカル強化 進捗管理</p>
+    </div>
+    <span id="saved">保存しました</span>
+  </header>
+
+  <div class="tb">
+    <div class="mt" id="mt"></div>
+    <button class="addb" onclick="toggleAdd()">＋ メンバー追加</button>
+    <div class="vg">
+      <button class="vb on" id="vk" onclick="sv('kpi')">KPI表</button>
+      <button class="vb" id="vg2" onclick="sv('graph')">グラフ</button>
+      <button class="vb" id="vs" onclick="sv('settings')">設定</button>
+    </div>
+  </div>
+
+  <div id="aform" class="aform-wrap" style="display:none">
+    <div class="aform">
+      <input type="text" id="newName" placeholder="メンバー名を入力" onkeydown="if(event.key==='Enter')confirmAdd()">
+      <button class="btn p" onclick="confirmAdd()">追加</button>
+      <button class="btn" onclick="cancelAdd()">キャンセル</button>
+    </div>
+  </div>
+
+  <div class="mr" id="mr"></div>
+  <div id="main"></div>
+</div>
+<input type="file" id="fileIn" accept="image/*" style="display:none">
+</body>
+</html>
